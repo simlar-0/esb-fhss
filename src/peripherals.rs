@@ -207,6 +207,12 @@ where
         }
     }
 
+    pub(crate) fn set_channel(&mut self, channel: u8) {
+        self.radio
+            .frequency
+            .write(|w| unsafe { w.frequency().bits(channel) });
+    }
+
     // --------------- PTX methods --------------- //
 
     // Transmit a packet and setup interrupts.

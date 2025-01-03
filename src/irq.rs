@@ -157,6 +157,11 @@ where
 
         evts
     }
+
+    // TODO: Do we need to check the radio state? 
+    pub fn set_channel(&mut self, channel: u8) {
+        self.radio.set_channel(channel);
+    }
 }
 
 impl<OutgoingLen, IncomingLen, Timer> EsbIrq<OutgoingLen, IncomingLen, Timer, Disabled>
