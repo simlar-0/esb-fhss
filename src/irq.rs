@@ -163,8 +163,13 @@ where
         evts
     }
 
+    pub(crate) fn hop_channel(&mut self){
+        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
+        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
+    }
+
     // TODO: Do we need to check the radio state? 
-    pub fn set_channel(&mut self, channel: u8) {
+    pub(crate) fn set_channel(&mut self, channel: u8) {
         self.radio.set_channel(channel);
     }
 }
