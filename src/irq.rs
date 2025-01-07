@@ -163,15 +163,6 @@ where
         evts
     }
 
-    pub(crate) fn hop_channel(&mut self){
-        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
-        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
-    }
-
-    // TODO: Do we need to check the radio state? 
-    pub(crate) fn set_channel(&mut self, channel: u8) {
-        self.radio.set_channel(channel);
-    }
 }
 
 impl<OutgoingLen, IncomingLen, Timer> EsbIrq<OutgoingLen, IncomingLen, Timer, Disabled>
@@ -244,8 +235,6 @@ where
                 // Transmission ended
                 self.radio.finish_tx_no_ack();
                 self.send_packet();
-                // Hop to a new channel after each transmission
-                self.hop_channel();
             }
             StatePTX::TransmitterTx => {
                 debug_assert!(disabled, "TransmitterTx de: {}, te: {}", disabled, timer);
@@ -306,6 +295,7 @@ where
                         old_packet.release();
                     }
                     self.attempts = 0;
+
                     self.send_packet();
                     return Err(Error::MaximumAttempts);
                 }
@@ -337,6 +327,26 @@ where
             self.state = StatePTX::IdleTx;
         }
     }
+
+    pub(crate) fn hop_channel(&mut self){
+        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
+        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
+    }
+
+    pub(crate) fn hop_to_sync_channel(&mut self){
+        self.set_channel(self.addresses.rf_sync_channel);
+    }
+
+    pub(crate) fn set_channel(&mut self, channel: u8) {
+        if self.state != StatePTX::IdleTx {
+            self.send_packet();
+        }
+        self.radio.set_channel(channel);
+    }
+
+    pub fn get_state(&self) -> (StatePTX, u8) {
+        (self.state, self.radio.current_channel())
+    }
 }
 
 impl<OutgoingLen, IncomingLen, Timer> EsbIrq<OutgoingLen, IncomingLen, Timer, StatePRX>
@@ -365,8 +375,9 @@ where
                     // Do nothing, the radio will return to rx
                     RxPayloadState::BadCRC => {}
                     RxPayloadState::NoAck => {
-                        // Hop to a new channel after each reception
-                        self.hop_channel();
+                        // ADD HOPPING HERE: the receiver is stopped in check_packet, we can change the channel
+                        // or inside the complete_rx_no_ack
+
                         self.prepare_receiver(|this, grant| {
                             this.radio.complete_rx_no_ack(Some(grant));
                             Ok(())
@@ -387,6 +398,12 @@ where
             StatePRX::TransmittingAck => {
                 debug_assert!(disabled, "TransmittingAck de: {}, te: {}", disabled, timer);
                 // We finished transmitting the acknowledgement, get ready for the next packet
+                
+                // HOPPING HERE: When we arrive here, the receiver has finished transmitting the ack, we can change the channel
+                // needs to start the receiver again after the ack is sent (disabled the short in check_packet)
+                //self.hop_channel();
+                self.radio.enable_rx();
+
                 self.prepare_receiver(|this, grant| {
                     // This goes back to rx
                     this.radio.complete_rx_ack(Some(grant))?;
@@ -428,6 +445,8 @@ where
         Ok(())
     }
 
+
+
     /// Stops the receiving
     pub fn stop_receiving(&mut self) {
         // Put the radio in a known state
@@ -455,5 +474,27 @@ where
             self.state = StatePRX::IdleRx;
             Err(Error::IncomingQueueFull)
         }
+    }
+
+    pub(crate) fn hop_channel(&mut self){
+        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
+        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
+    }
+
+    pub(crate) fn hop_to_sync_channel(&mut self){
+        self.set_channel(self.addresses.rf_sync_channel);
+    }
+
+    pub(crate) fn set_channel(&mut self, channel: u8) {
+        if self.state != StatePRX::IdleRx {
+            self.stop_receiving();
+        }
+
+        self.radio.set_channel(channel);
+        self.start_receiving();
+    }
+
+    pub fn get_state(&self) -> (StatePRX, u8) {
+        (self.state, self.radio.current_channel())
     }
 }

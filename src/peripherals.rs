@@ -219,6 +219,7 @@ where
             .frequency
             .write(|w| unsafe { w.frequency().bits(channel) });
         self.current_ch = channel;
+
     }
 
     // --------------- PTX methods --------------- //
@@ -356,6 +357,11 @@ where
         self.rx_grant = Some(rx_buf);
     }
 
+    pub(crate) fn enable_rx(&mut self) {
+        // Enable RX
+        self.radio.tasks_rxen.write(|w| unsafe { w.bits(1) });
+    }
+
     // Check the received packet.
     #[inline]
     pub(crate) fn check_packet(
@@ -433,11 +439,11 @@ where
             debug_assert!(!self.check_ready_event(), "Missed window (PRX)");
 
             // Disables the shortcut for `txen`, we already hit that.
-            // Enables the shortcut for `rxen` to turn around to rx after the end of the ack
-            // transmission.
+            // Disables the shortcut for `rxen` to allow for the channel to be changed
+            // Enables rx in TransmittedAck after hopping
             self.radio
                 .shorts
-                .modify(|_, w| w.disabled_txen().disabled().disabled_rxen().enabled());
+                .modify(|_, w| w.disabled_txen().disabled().disabled_rxen().disabled());
         } else {
             // Stops the radio before transmission begins
             self.stop(false);
@@ -513,6 +519,8 @@ where
                 .write(|w| unsafe { w.bits(grant.dma_pointer() as u32) });
             self.rx_grant = Some(grant);
         }
+
+        // ADD HOPPING HERE?
 
         self.radio.shorts.modify(|_, w| w.disabled_txen().enabled());
         self.radio.intenset.write(|w| w.disabled().set_bit());
