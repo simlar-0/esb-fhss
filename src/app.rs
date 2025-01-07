@@ -1,7 +1,7 @@
 use crate::{
     payload::{EsbHeader, PayloadR, PayloadW},
     peripherals::{Interrupt, NVIC},
-    Error,
+    Error, RF_CHANNEL_MAP,
 };
 use bbqueue::{
     framed::{FrameConsumer, FrameProducer},
@@ -125,7 +125,9 @@ pub struct Addresses {
     /// `prefixes1` - Prefixes for pipes 4-7, in order
     pub(crate) prefixes1: [u8; 4],
     /// Channel to be used by the radio hardware (must be between 0 and 100)
-    pub(crate) rf_channel: u8,
+    pub(crate) rf_sync_channel: u8,
+    /// RF channel map
+    pub(crate) rf_channel_map: &'static [u8],
 }
 
 impl Addresses {
@@ -156,7 +158,8 @@ impl Addresses {
             base1,
             prefixes0,
             prefixes1,
-            rf_channel,
+            rf_sync_channel: rf_channel,
+            rf_channel_map: RF_CHANNEL_MAP,
         })
     }
 }
@@ -168,7 +171,8 @@ impl Default for Addresses {
             base1: [0xC2, 0xC2, 0xC2, 0xC2],
             prefixes0: [0xE7, 0xC2, 0xC3, 0xC4],
             prefixes1: [0xC5, 0xC6, 0xC7, 0xC8],
-            rf_channel: 2,
+            rf_sync_channel: 2,
+            rf_channel_map: RF_CHANNEL_MAP,
         }
     }
 }

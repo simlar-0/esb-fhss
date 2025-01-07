@@ -144,7 +144,7 @@ where
             // the `Adresses` object
             self.radio
                 .frequency
-                .write(|w| w.frequency().bits(addresses.rf_channel));
+                .write(|w| w.frequency().bits(addresses.rf_sync_channel));
         }
     }
 
