@@ -2,7 +2,8 @@ use crate::{
     app::Addresses,
     payload::{EsbHeader, PayloadR, PayloadW},
     peripherals::{EsbRadio, EsbTimer, Interrupt, RxPayloadState, NVIC},
-    Config, Error, RAMP_UP_TIME,
+    rng::Rng,
+    Config, Error, RAMP_UP_TIME
 };
 use bbqueue::{
     framed::{FrameConsumer, FrameProducer},
@@ -105,6 +106,9 @@ where
 
     /// Protocol configuration
     pub(crate) config: Config,
+
+    // Randomg number generator used for generating the next hop channel
+    pub(crate) rng: Rng,
 }
 
 struct Events {
@@ -136,6 +140,7 @@ where
             attempts: 0,
             timer_flag: self.timer_flag,
             config: self.config,
+            rng: self.rng,
         }
     }
 
@@ -182,6 +187,7 @@ where
             attempts: 0,
             timer_flag: self.timer_flag,
             config: self.config,
+            rng: self.rng,
         }
     }
 
@@ -198,6 +204,7 @@ where
             attempts: 0,
             timer_flag: self.timer_flag,
             config: self.config,
+            rng: self.rng,
         }
     }
 }

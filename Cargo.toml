@@ -28,6 +28,8 @@ nrf52832-pac = { version = "0.12.2", optional = true }
 nrf52833-pac = { version = "0.12.2", optional = true }
 nrf52840-pac = { version = "0.12.2", optional = true }
 log = { version = "0.4.8", optional = true }
+rand_core = { version = "0.6.4", default-features = false }
+rand_xoshiro = { version = "0.6.0", default-features = false }
 
 [dependencies.bbqueue]
 version = "0.4.10"

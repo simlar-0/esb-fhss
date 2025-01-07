@@ -90,6 +90,7 @@ pub mod buffer;
 pub mod irq;
 pub mod payload;
 pub mod peripherals;
+pub mod rng;
 
 // Export crate relevant items
 pub use crate::{
@@ -109,6 +110,14 @@ const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
 const ENABLED_PIPES: u8 = 0xFF;
+const RF_CHANNEL_MAP: &[u8] = &[
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 
+    21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37, 38, 
+    39, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 
+    57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 
+    75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 
+    93, 94, 95, 96, 97, 98, 99, 100
+];
 
 #[cfg(not(feature = "fast-ru"))]
 pub(crate) const RAMP_UP_TIME: u16 = 140;
@@ -175,6 +184,8 @@ pub struct Config {
     /// This allows for a more efficient usage of the receiver queue and makes this driver
     /// compatible with nRF24L01+ modules when this size is 32 bytes or less
     maximum_payload_size: u8,
+    /// Seed to be used in the generation of next hop channel
+    seed: u64,
 }
 
 impl Default for Config {
@@ -186,6 +197,7 @@ impl Default for Config {
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: 252,
+            seed: 0x12345678,
         }
     }
 }
@@ -205,6 +217,7 @@ impl Default for Config {
 ///     .retransmit_delay(240)
 ///     .maximum_transmit_attempts(4)
 ///     .enabled_pipes(0x01)
+///     .seed(0x12345678)
 ///     .check();
 ///
 /// assert!(config_result.is_ok());
@@ -267,6 +280,11 @@ impl ConfigBuilder {
     /// Sets the maximum payload size
     pub fn max_payload_size(mut self, payload_size: u8) -> Self {
         self.0.maximum_payload_size = payload_size;
+        self
+    }
+
+    pub fn seed(mut self, seed: u64) -> Self {
+        self.0.seed = seed;
         self
     }
 

@@ -2,6 +2,7 @@ use crate::{
     app::{Addresses, EsbApp},
     irq::{Disabled, EsbIrq, IrqTimer},
     peripherals::{EsbRadio, EsbTimer, RADIO},
+    rng::Rng,
     Config, Error,
 };
 use bbqueue::{ArrayLength, BBBuffer};
@@ -108,6 +109,7 @@ where
             attempts: 0,
             timer_flag: &self.timer_flag,
             config,
+            rng: Rng::new(config.seed),
         };
 
         let irq_timer = IrqTimer {
