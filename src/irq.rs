@@ -221,7 +221,7 @@ where
     Timer: EsbTimer,
 {
     /// Must be called inside the radio interrupt handler
-    pub fn radio_interrupt(&mut self) -> Result<StatePTX, Error> {
+    pub fn radio_interrupt(&mut self) -> Result<(StatePTX, u8), Error> {
         let Events { disabled, timer } = self.check_and_clear_flags();
 
         // We only trigger the interrupt in these three events, if we didn't trigger it then the
@@ -229,7 +229,7 @@ where
         let user_event = !disabled && !timer;
 
         if user_event && self.state != StatePTX::IdleTx {
-            return Ok(self.state);
+            return Ok((self.state, self.radio.current_channel()));
         }
 
         match self.state {
@@ -244,6 +244,8 @@ where
                 // Transmission ended
                 self.radio.finish_tx_no_ack();
                 self.send_packet();
+                // Hop to a new channel after each transmission
+                self.hop_channel();
             }
             StatePTX::TransmitterTx => {
                 debug_assert!(disabled, "TransmitterTx de: {}, te: {}", disabled, timer);
@@ -318,7 +320,7 @@ where
                 self.send_packet();
             }
         }
-        Ok(self.state)
+        Ok((self.state, self.radio.current_channel()))
     }
 
     fn send_packet(&mut self) {
@@ -344,7 +346,7 @@ where
     Timer: EsbTimer,
 {
     /// Must be called inside the radio interrupt handler
-    pub fn radio_interrupt(&mut self) -> Result<StatePRX, Error> {
+    pub fn radio_interrupt(&mut self) -> Result<(StatePRX, u8), Error> {
         let Events { disabled, timer } = self.check_and_clear_flags();
 
         // We only trigger the interrupt in these three events, if we didn't trigger it then the
@@ -352,7 +354,7 @@ where
         let user_event = !disabled && !timer;
 
         if user_event && self.state != StatePRX::IdleRx {
-            return Ok(self.state);
+            return Ok((self.state, self.radio.current_channel()));
         }
 
         match self.state {
@@ -363,6 +365,8 @@ where
                     // Do nothing, the radio will return to rx
                     RxPayloadState::BadCRC => {}
                     RxPayloadState::NoAck => {
+                        // Hop to a new channel after each reception
+                        self.hop_channel();
                         self.prepare_receiver(|this, grant| {
                             this.radio.complete_rx_no_ack(Some(grant));
                             Ok(())
@@ -409,7 +413,7 @@ where
                 self.start_receiving()?;
             }
         }
-        Ok(self.state)
+        Ok((self.state, self.radio.current_channel()))
     }
 
     /// Changes esb to the receiving state
