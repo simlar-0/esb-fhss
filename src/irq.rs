@@ -401,7 +401,7 @@ where
                 
                 // HOPPING HERE: When we arrive here, the receiver has finished transmitting the ack, we can change the channel
                 // needs to start the receiver again after the ack is sent (disabled the short in check_packet)
-                //self.hop_channel();
+                self.hop_channel();
                 self.radio.enable_rx();
 
                 self.prepare_receiver(|this, grant| {
@@ -486,12 +486,7 @@ where
     }
 
     pub(crate) fn set_channel(&mut self, channel: u8) {
-        if self.state != StatePRX::IdleRx {
-            self.stop_receiving();
-        }
-
         self.radio.set_channel(channel);
-        self.start_receiving();
     }
 
     pub fn get_state(&self) -> (StatePRX, u8) {
