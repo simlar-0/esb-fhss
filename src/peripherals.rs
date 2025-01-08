@@ -57,7 +57,6 @@ where
     last_crc: [u16; NUM_PIPES],
     last_pid: [u8; NUM_PIPES],
     cached_pipe: u8,
-    current_ch: u8,
 }
 
 impl<OutgoingLen, IncomingLen> EsbRadio<OutgoingLen, IncomingLen>
@@ -73,7 +72,6 @@ where
             last_crc: [0; NUM_PIPES],
             last_pid: [0; NUM_PIPES],
             cached_pipe: 0,
-            current_ch: 0,
         }
     }
 
@@ -148,11 +146,10 @@ where
                 .frequency
                 .write(|w| w.frequency().bits(addresses.rf_sync_channel));
         }
-        self.current_ch = addresses.rf_sync_channel;
     }
 
-    pub(crate) fn current_channel(&self) -> u8 {
-        self.current_ch
+    pub(crate) fn current_rf_channel(&self) -> u8 {
+        self.radio.frequency.read().frequency().bits()
     }
 
     // Clears the Disabled event to not retrigger the interrupt
@@ -214,12 +211,19 @@ where
         }
     }
 
-    pub(crate) fn set_channel(&mut self, channel: u8) {
-        self.radio
-            .frequency
-            .write(|w| unsafe { w.frequency().bits(channel) });
-        self.current_ch = channel;
+    pub(crate) fn get_radio_state(&self) -> u8 {
+        self.radio.state.read().state().bits()
+    }
 
+    pub(crate) fn set_rf_channel(&mut self, channel: u8) -> Result<(), Error> {
+        let state = self.radio.state.read().state();
+        if state.is_disabled() || state.is_rx_disable() || state.is_tx_disable() {
+            self.radio
+                .frequency
+                .write(|w| unsafe { w.frequency().bits(channel) });
+            return Ok(());
+        }
+        Err(Error::RadioBusy)
     }
 
     // --------------- PTX methods --------------- //

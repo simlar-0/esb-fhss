@@ -163,6 +163,30 @@ where
         evts
     }
 
+    pub(crate) fn hop_channel(&mut self) -> Result<(), Error>{
+        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
+        if self.radio.set_rf_channel(self.addresses.rf_channel_map[next_channel as usize]).is_ok(){
+            Ok(())
+        } else {
+            Err(Error::RadioBusy)
+        }
+    }
+
+    pub(crate) fn hop_to_sync_channel(&mut self) -> Result<(), Error>{
+        if self.radio.set_rf_channel(self.addresses.rf_sync_channel).is_ok(){
+            Ok(())
+        } else {
+            Err(Error::RadioBusy)
+        }
+    }
+
+    pub fn get_radio_state(&self) -> u8 {
+        self.radio.get_radio_state()
+    }
+
+    pub fn get_rf_channel(&self) -> u8 {
+        self.radio.current_rf_channel()
+    }
 }
 
 impl<OutgoingLen, IncomingLen, Timer> EsbIrq<OutgoingLen, IncomingLen, Timer, Disabled>
@@ -220,7 +244,7 @@ where
         let user_event = !disabled && !timer;
 
         if user_event && self.state != StatePTX::IdleTx {
-            return Ok((self.state, self.radio.current_channel()));
+            return Ok((self.state, self.radio.current_rf_channel()));
         }
 
         match self.state {
@@ -234,6 +258,11 @@ where
             StatePTX::TransmitterTxNoAck => {
                 // Transmission ended
                 self.radio.finish_tx_no_ack();
+                // Hop to next channel here, no waiting for ack
+                if self.hop_channel().is_err(){
+                    let state = self.radio.get_radio_state();
+                    panic!("Error changing channel, state: {:?}", state);
+                }
                 self.send_packet();
             }
             StatePTX::TransmitterTx => {
@@ -269,6 +298,14 @@ where
                     if self.radio.check_ack()? {
                         // Everything went fine, `clear_interrupt_retransmit` also resets and stops
                         // the timer
+
+                        // Hop to next channel here, the ack was received
+                        // No TX or RX is happening here, so we can safely change the channel
+                        if self.hop_channel().is_err(){
+                            let state = self.radio.get_radio_state();
+                            panic!("Error changing channel, state: {:?}", state);
+                        }
+
                         Timer::clear_interrupt_retransmit();
                         self.attempts = 0;
                         self.send_packet();
@@ -296,6 +333,8 @@ where
                     }
                     self.attempts = 0;
 
+                    // Hop to sync channel here?
+                    // self.hop_to_sync_channel();
                     self.send_packet();
                     return Err(Error::MaximumAttempts);
                 }
@@ -310,7 +349,7 @@ where
                 self.send_packet();
             }
         }
-        Ok((self.state, self.radio.current_channel()))
+        Ok((self.state, self.radio.current_rf_channel()))
     }
 
     fn send_packet(&mut self) {
@@ -328,24 +367,8 @@ where
         }
     }
 
-    pub(crate) fn hop_channel(&mut self){
-        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
-        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
-    }
-
-    pub(crate) fn hop_to_sync_channel(&mut self){
-        self.set_channel(self.addresses.rf_sync_channel);
-    }
-
-    pub(crate) fn set_channel(&mut self, channel: u8) {
-        if self.state != StatePTX::IdleTx {
-            self.send_packet();
-        }
-        self.radio.set_channel(channel);
-    }
-
     pub fn get_state(&self) -> (StatePTX, u8) {
-        (self.state, self.radio.current_channel())
+        (self.state, self.radio.current_rf_channel())
     }
 }
 
@@ -364,7 +387,7 @@ where
         let user_event = !disabled && !timer;
 
         if user_event && self.state != StatePRX::IdleRx {
-            return Ok((self.state, self.radio.current_channel()));
+            return Ok((self.state, self.radio.current_rf_channel()));
         }
 
         match self.state {
@@ -401,7 +424,10 @@ where
                 
                 // HOPPING HERE: When we arrive here, the receiver has finished transmitting the ack, we can change the channel
                 // needs to start the receiver again after the ack is sent (disabled the short in check_packet)
-                self.hop_channel();
+                if self.hop_channel().is_err(){
+                    let state = self.radio.get_radio_state();
+                    panic!("Error changing channel, state: {:?}", state);
+                }
                 self.radio.enable_rx();
 
                 self.prepare_receiver(|this, grant| {
@@ -430,7 +456,7 @@ where
                 self.start_receiving()?;
             }
         }
-        Ok((self.state, self.radio.current_channel()))
+        Ok((self.state, self.radio.current_rf_channel()))
     }
 
     /// Changes esb to the receiving state
@@ -444,8 +470,6 @@ where
         }
         Ok(())
     }
-
-
 
     /// Stops the receiving
     pub fn stop_receiving(&mut self) {
@@ -476,20 +500,7 @@ where
         }
     }
 
-    pub(crate) fn hop_channel(&mut self){
-        let next_channel = self.rng.next(self.addresses.rf_channel_map.len() as u8);
-        self.set_channel(self.addresses.rf_channel_map[next_channel as usize]);
-    }
-
-    pub(crate) fn hop_to_sync_channel(&mut self){
-        self.set_channel(self.addresses.rf_sync_channel);
-    }
-
-    pub(crate) fn set_channel(&mut self, channel: u8) {
-        self.radio.set_channel(channel);
-    }
-
     pub fn get_state(&self) -> (StatePRX, u8) {
-        (self.state, self.radio.current_channel())
+        (self.state, self.radio.current_rf_channel())
     }
 }

@@ -154,6 +154,9 @@ pub enum Error {
     /// that requested for an acknowledgement, the packet will be removed from the queue and
     /// [EsbIrq](irq/struct.EsbIrq.html) will try to send the next one
     MaximumAttempts,
+
+    /// The radio is busy, can not change the channel
+    RadioBusy,
 }
 
 /// Tx Power
