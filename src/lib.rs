@@ -172,6 +172,18 @@ pub struct Config {
     retransmit_delay: u16,
     /// Maximum number of transmit attempts when an acknowledgement is not received
     maximum_transmit_attempts: u8,
+    
+    /// Number of microseconds to wait before hopping to the next channel
+    /// Must be bigger than the time it takes for the PTX to send all its retransmissions
+    /// Approximately calculated as the maximum number of retransmissions times the retransmit delay
+    /// plus the ACK delay (PRX recieves the packet and sends the ack)
+    /// ACK_DELAY = 165 + (4*N), where N is the number of bytes in the payload
+    hop_delay: u32,
+    /// Number of microseconds to wait before hopping to the sync channel, if no packet is received
+    /// in the current channel
+    /// Must be greater than the hop_delay and less than the PTX transmission period.
+    //sync_hop_delay: u16,
+    
     /// A bit mask representing the pipes that the radio must listen while receiving, the LSb is
     /// pipe zero
     enabled_pipes: u8,
@@ -192,6 +204,8 @@ impl Default for Config {
             wait_for_ack_timeout: RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS,
             retransmit_delay: RETRANSMIT_DELAY,
             maximum_transmit_attempts: MAXIMUM_TRANSMIT_ATTEMPTS,
+            //hop_delay: MAXIMUM_TRANSMIT_ATTEMPTS as u16 * (RETRANSMIT_DELAY+RAMP_UP_TIME,
+            //sync_hop_delay: SYNC_HOP_DELAY_US,
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: 252,

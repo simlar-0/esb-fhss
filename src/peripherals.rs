@@ -444,7 +444,6 @@ where
 
             // Disables the shortcut for `txen`, we already hit that.
             // Disables the shortcut for `rxen` to allow for the channel to be changed
-            // Enables rx in TransmittedAck after hopping
             self.radio
                 .shorts
                 .modify(|_, w| w.disabled_txen().disabled().disabled_rxen().disabled());
@@ -533,6 +532,13 @@ where
 
         self.radio.tasks_rxen.write(|w| unsafe { w.bits(1) });
     }
+
+    pub(crate) fn prepare_for_hop(&mut self) {
+        // Disable the disabled_txen and disabled_rxen shortcuts
+        // Disable the rx
+        self.radio.shorts.modify(|_, w| w.disabled_txen().disabled().disabled_rxen().disabled());
+        self.radio.tasks_disable.write(|w| unsafe { w.bits(1) });
+    }
 }
 
 mod sealed {
@@ -543,6 +549,9 @@ mod sealed {
 pub trait EsbTimer: sealed::Sealed {
     /// Initialize the timer with a 1MHz rate.
     fn init(&mut self);
+
+    /// Returns the current value of the counter.
+    fn get_counter(&self, cc: u8) -> u32;
 
     /// Configures the timer's interrupt used for the retransmit, to fire after a given time in
     /// micro seconds.
@@ -564,6 +573,26 @@ pub trait EsbTimer: sealed::Sealed {
     /// Returns whether the ack timeout interrupt is currently pending.
     fn is_ack_pending() -> bool;
 
+    /// Configures the timer's interrupt used for hop timeout, to fire after a given
+    /// time in micro seconds.
+    fn set_interrupt_hop(&mut self, micros: u32);
+
+    /// Acknowledges the hop timeout interrupt.
+    fn clear_interrupt_hop();
+
+    /// Returns whether the hop timeout interrupt is currently pending.
+    fn is_hop_pending() -> bool;
+
+    /// Configures the timer's interrupt used for sync timeout, to fire after a given
+    /// time in micro seconds.
+    fn set_interrupt_sync(&mut self, micros: u32);
+
+    /// Acknowledges the sync timeout interrupt.
+    fn clear_interrupt_sync();
+
+    /// Returns whether the sync timeout interrupt is currently pending.
+    fn is_sync_pending() -> bool;
+
     /// Stops the timer, atomically.
     fn stop();
 }
@@ -583,8 +612,16 @@ macro_rules! impl_timer {
                     self.prescaler.write(|w| unsafe { w.prescaler().bits(4) });
                 }
 
-                // CC[0] will be used for the retransmit timeout and CC[1] will be used for the ack
-                // timeout
+                #[inline]
+                fn get_counter(&self, cc: u8) -> u32 {
+                    self.tasks_capture[cc as usize].write(|w| unsafe { w.bits(1) });
+                    self.cc[cc as usize].read().bits()
+                }
+
+                // PTX: CC[0] will be used for the retransmit timeout and CC[1] will be used for the ack timeout
+                // PRX: CC[0] will be used for the hop timeout and CC[1] will be used for the fallback sync timeout
+
+                // PTX methods
 
                 #[inline]
                 fn set_interrupt_retransmit(&mut self, micros: u16) {
@@ -637,6 +674,65 @@ macro_rules! impl_timer {
 
                 #[inline]
                 fn is_ack_pending() -> bool {
+                    // NOTE(unsafe) This will be used for atomic operations, only
+                    let timer = unsafe { &*Self::ptr() };
+
+                    timer.events_compare[1].read().bits() == 1u32
+                }
+
+                // PRX methods
+
+                #[inline]
+                fn set_interrupt_hop(&mut self, micros: u32) {
+                    self.cc[0].write(|w| unsafe { w.bits(micros as u32) });
+                    self.events_compare[0].reset();
+                    self.intenset.write(|w| w.compare0().set());
+
+                    // Clears and starts the counter
+                    self.tasks_clear.write(|w| unsafe { w.bits(1) });
+                    self.tasks_start.write(|w| unsafe { w.bits(1) });
+                }
+
+                #[inline]
+                fn clear_interrupt_hop() {
+                    // NOTE(unsafe) This will be used for atomic operations, only
+                    let timer = unsafe { &*Self::ptr() };
+
+                    timer.intenclr.write(|w| w.compare0().clear());
+                    timer.events_compare[0].reset();
+
+                    Self::stop();
+                }
+
+                #[inline]
+                fn is_hop_pending() -> bool {
+                    // NOTE(unsafe) This will be used for atomic operations, only
+                    let timer = unsafe { &*Self::ptr() };
+
+                    timer.events_compare[0].read().bits() == 1u32
+                }
+
+                fn set_interrupt_sync(&mut self, micros: u32) {
+                    // get current counter
+                    self.tasks_capture[1].write(|w| unsafe { w.bits(1) });
+                    let current_counter = self.cc[1].read().bits();
+
+                    self.cc[1].write(|w| unsafe { w.bits(current_counter + micros as u32) });
+                    self.events_compare[1].reset();
+                    self.intenset.write(|w| w.compare1().set());
+                }
+
+                #[inline]
+                fn clear_interrupt_sync() {
+                    // NOTE(unsafe) This will be used for atomic operations, only
+                    let timer = unsafe { &*Self::ptr() };
+
+                    timer.intenclr.write(|w| w.compare1().clear());
+                    timer.events_compare[1].reset();
+                }
+
+                #[inline]
+                fn is_sync_pending() -> bool {
                     // NOTE(unsafe) This will be used for atomic operations, only
                     let timer = unsafe { &*Self::ptr() };
 

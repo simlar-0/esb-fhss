@@ -42,6 +42,8 @@ pub enum StatePRX {
     TransmittingAck,
     /// Transmitting the acknowledgement for a repeated packet
     TransmittingRepeatedAck,
+    /// Hopping to the next channel
+    HopChannel,
 }
 
 pub struct IrqTimer<T: EsbTimer> {
@@ -392,14 +394,26 @@ where
 
         match self.state {
             StatePRX::Receiver => {
+                if timer {
+                    // The hop timer expired, we need to change the channel
+                    Timer::clear_interrupt_hop();
+                    self.radio.prepare_for_hop();
+                    self.state = StatePRX::HopChannel;
+                }
+
                 debug_assert!(disabled, "Receiver de: {}, te: {}", disabled, timer);
                 // We got a packet, check it
+                // The radio is turning to TX
                 match self.radio.check_packet(&mut self.cons_from_app)? {
                     // Do nothing, the radio will return to rx
                     RxPayloadState::BadCRC => {}
                     RxPayloadState::NoAck => {
-                        // ADD HOPPING HERE: the receiver is stopped in check_packet, we can change the channel
-                        // or inside the complete_rx_no_ack
+                        // HOPPING TO NEXT CHANNEL: When we arrive here, the receiver has finished receiving the packet
+                        // and no ack is transmitted, we can change the channel
+                        if self.hop_channel().is_err(){
+                            let state = self.radio.get_radio_state();
+                            panic!("Error changing channel, state: {:?}", state);
+                        }
 
                         self.prepare_receiver(|this, grant| {
                             this.radio.complete_rx_no_ack(Some(grant));
@@ -411,6 +425,8 @@ where
                         self.radio.complete_rx_no_ack(None);
                     }
                     RxPayloadState::Ack => {
+                        // Start the hop timer here
+                        self.timer.set_interrupt_hop(500000); // 0,5 seconds
                         self.state = StatePRX::TransmittingAck;
                     }
                     RxPayloadState::RepeatedAck => {
@@ -421,14 +437,9 @@ where
             StatePRX::TransmittingAck => {
                 debug_assert!(disabled, "TransmittingAck de: {}, te: {}", disabled, timer);
                 // We finished transmitting the acknowledgement, get ready for the next packet
-                
-                // HOPPING HERE: When we arrive here, the receiver has finished transmitting the ack, we can change the channel
-                // needs to start the receiver again after the ack is sent (disabled the short in check_packet)
-                if self.hop_channel().is_err(){
-                    let state = self.radio.get_radio_state();
-                    panic!("Error changing channel, state: {:?}", state);
-                }
-                self.radio.enable_rx();
+                // Get the current hop timer value, for measuring the time it took 
+                //to transmit the ack from the time we received the packet
+                panic!("Counter: {}", self.timer.get_counter(0));
 
                 self.prepare_receiver(|this, grant| {
                     // This goes back to rx
@@ -454,6 +465,10 @@ where
                     disabled, timer
                 );
                 self.start_receiving()?;
+            }
+
+            StatePRX::HopChannel => {
+   
             }
         }
         Ok((self.state, self.radio.current_rf_channel()))
