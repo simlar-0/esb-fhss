@@ -10,8 +10,7 @@ use bbqueue::{
     ArrayLength,
 };
 use core::{
-    marker::PhantomData,
-    sync::atomic::{AtomicBool, Ordering},
+    marker::PhantomData, sync::atomic::{AtomicBool, Ordering}
 };
 
 /// Type to represent the driver in the disabled mode
@@ -44,11 +43,17 @@ pub enum StatePRX {
     TransmittingRepeatedAck,
     /// Hopping to the next channel
     HopChannel,
+    /// Hopping to the sync channel
+    HopSyncChannel,
 }
 
 pub struct IrqTimer<T: EsbTimer> {
     /// Flag to determine if the timer caused the interrupt
     pub(crate) timer_flag: &'static AtomicBool,
+    /// Flag to determine if the hop timer caused the interrupt
+    pub(crate) hop_flag: &'static AtomicBool,
+    /// Flag to determine if the sync timer caused the interrupt
+    pub(crate) sync_flag: &'static AtomicBool,
     pub(crate) _timer: PhantomData<T>,
 }
 
@@ -58,6 +63,8 @@ impl<T: EsbTimer> IrqTimer<T> {
         // Check which event triggered the timer
         let retransmit_event = T::is_retransmit_pending();
         let ack_timeout_event = T::is_ack_pending();
+        let hop_event = retransmit_event;
+        let sync_event = ack_timeout_event;
 
         if retransmit_event {
             T::clear_interrupt_retransmit();
@@ -65,6 +72,16 @@ impl<T: EsbTimer> IrqTimer<T> {
         // Retransmit might have been triggered just after ack, check and clear ack too
         if ack_timeout_event {
             T::clear_interrupt_ack();
+        }
+
+        if hop_event {
+            // Do not need to clear, it has been cleared above
+            self.hop_flag.store(true, Ordering::Release);
+        }
+
+        if sync_event {
+            // Do not need to clear, it has been cleared above
+            self.sync_flag.store(true, Ordering::Release);
         }
         self.timer_flag.store(true, Ordering::Release);
         NVIC::pend(Interrupt::RADIO);
@@ -106,6 +123,12 @@ where
     /// Flag to determine if the timer caused the interrupt
     pub(crate) timer_flag: &'static AtomicBool,
 
+    /// Flag to determine if the hop timer caused the interrupt
+    pub(crate) hop_flag: &'static AtomicBool,
+
+    /// Flag to determine if the sync timer caused the interrupt
+    pub(crate) sync_flag: &'static AtomicBool,
+
     /// Protocol configuration
     pub(crate) config: Config,
 
@@ -141,6 +164,8 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
+            hop_flag: self.hop_flag,
+            sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
         }
@@ -208,6 +233,8 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
+            hop_flag: self.hop_flag,
+            sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
         }
@@ -225,6 +252,8 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
+            hop_flag: self.hop_flag,
+            sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
         }
@@ -263,7 +292,7 @@ where
                 // Hop to next channel here, no waiting for ack
                 if self.hop_channel().is_err(){
                     let state = self.radio.get_radio_state();
-                    panic!("Error changing channel, state: {:?}", state);
+                    return Err(Error::RadioBusy);
                 }
                 self.send_packet();
             }
@@ -305,7 +334,7 @@ where
                         // No TX or RX is happening here, so we can safely change the channel
                         if self.hop_channel().is_err(){
                             let state = self.radio.get_radio_state();
-                            panic!("Error changing channel, state: {:?}", state);
+                            return Err(Error::RadioBusy);
                         }
 
                         Timer::clear_interrupt_retransmit();
@@ -335,8 +364,13 @@ where
                     }
                     self.attempts = 0;
 
-                    // Hop to sync channel here?
-                    // self.hop_to_sync_channel();
+                    // Hop to sync channel here, we have reached the maximum number of attempts
+                    // The radio is disabled, so we can safely change the channel
+                    if self.hop_to_sync_channel().is_err(){
+                        let state = self.radio.get_radio_state();
+                        return Err(Error::RadioBusy);
+                    }
+
                     self.send_packet();
                     return Err(Error::MaximumAttempts);
                 }
@@ -395,10 +429,22 @@ where
         match self.state {
             StatePRX::Receiver => {
                 if timer {
-                    // The hop timer expired, we need to change the channel
-                    Timer::clear_interrupt_hop();
-                    self.radio.prepare_for_hop();
-                    self.state = StatePRX::HopChannel;
+                    if self.hop_flag.load(Ordering::Acquire) {
+                        self.hop_flag.store(false, Ordering::Release);
+                        // The hop timer expired, we need to change the channel
+
+                        self.radio.prepare_for_hop();
+                        self.state = StatePRX::HopChannel;
+                        return Ok((self.state, self.radio.current_rf_channel()));
+                    }
+                    if self.sync_flag.load(Ordering::Acquire) {
+                        self.sync_flag.store(false, Ordering::Release);
+
+                        // The sync timer expired, we need to change the channel
+                        self.radio.prepare_for_hop();
+                        self.state = StatePRX::HopSyncChannel;
+                        return Ok((self.state, self.radio.current_rf_channel()));
+                    }
                 }
 
                 debug_assert!(disabled, "Receiver de: {}, te: {}", disabled, timer);
@@ -408,7 +454,7 @@ where
                     // Do nothing, the radio will return to rx
                     RxPayloadState::BadCRC => {}
                     RxPayloadState::NoAck => {
-                        // HOPPING TO NEXT CHANNEL: When we arrive here, the receiver has finished receiving the packet
+                        // When we arrive here, the receiver has finished receiving the packet
                         // and no ack is transmitted, we can change the channel
                         if self.hop_channel().is_err(){
                             let state = self.radio.get_radio_state();
@@ -425,8 +471,8 @@ where
                         self.radio.complete_rx_no_ack(None);
                     }
                     RxPayloadState::Ack => {
-                        // Start the hop timer here
-                        self.timer.set_interrupt_hop(500000); // 0,5 seconds
+                        // Start the hop timer
+                        self.timer.set_interrupt_hop(self.config.hop_delay);
                         self.state = StatePRX::TransmittingAck;
                     }
                     RxPayloadState::RepeatedAck => {
@@ -437,9 +483,6 @@ where
             StatePRX::TransmittingAck => {
                 debug_assert!(disabled, "TransmittingAck de: {}, te: {}", disabled, timer);
                 // We finished transmitting the acknowledgement, get ready for the next packet
-                // Get the current hop timer value, for measuring the time it took 
-                //to transmit the ack from the time we received the packet
-                panic!("Counter: {}", self.timer.get_counter(0));
 
                 self.prepare_receiver(|this, grant| {
                     // This goes back to rx
@@ -468,7 +511,29 @@ where
             }
 
             StatePRX::HopChannel => {
-   
+                // When we arrive here, the receiver has been put in the 
+                // disabled state, we can change the channel
+                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                if self.hop_channel().is_err(){
+                    let state = self.radio.get_radio_state();
+                    return Err(Error::RadioBusy);
+                }
+
+                self.radio.enable_rx();
+                self.state = StatePRX::Receiver;
+            }
+
+            StatePRX::HopSyncChannel => {
+                // When we arrive here, the receiver has been put in the 
+                // disabled state, we can change the channel
+                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                if self.hop_to_sync_channel().is_err(){
+                    let state = self.radio.get_radio_state();
+                    return Err(Error::RadioBusy);
+                }
+
+                self.radio.enable_rx();
+                self.state = StatePRX::Receiver;
             }
         }
         Ok((self.state, self.radio.current_rf_channel()))

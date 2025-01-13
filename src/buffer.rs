@@ -42,6 +42,8 @@ use core::{
 ///     app_to_radio_buf: BBBuffer( ConstBBBuffer::new() ),
 ///     radio_to_app_buf: BBBuffer( ConstBBBuffer::new() ),
 ///     timer_flag: AtomicBool::new(false),
+///     hop_flag: AtomicBool::new(false),
+///     sync_flag: AtomicBool::new(false),
 /// };
 /// ```
 pub struct EsbBuffer<OutgoingLen, IncomingLen>
@@ -52,6 +54,8 @@ where
     pub app_to_radio_buf: BBBuffer<OutgoingLen>,
     pub radio_to_app_buf: BBBuffer<IncomingLen>,
     pub timer_flag: AtomicBool,
+    pub hop_flag: AtomicBool,
+    pub sync_flag: AtomicBool,
 }
 
 impl<OutgoingLen, IncomingLen> EsbBuffer<OutgoingLen, IncomingLen>
@@ -108,12 +112,16 @@ where
             addresses,
             attempts: 0,
             timer_flag: &self.timer_flag,
+            hop_flag: &self.hop_flag,
+            sync_flag: &self.sync_flag,
             config,
             rng: Rng::new(config.seed),
         };
 
         let irq_timer = IrqTimer {
             timer_flag: &self.timer_flag,
+            hop_flag: &self.hop_flag,
+            sync_flag: &self.sync_flag,
             _timer: PhantomData,
         };
 

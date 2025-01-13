@@ -36,6 +36,12 @@
 //!     - The number of times the driver will retransmit a packet that requires an acknowledgement.
 //!       After all the attempts are carried out, the driver will drop the packet and proceed to
 //!       transmit the next one in the queue.
+//! 
+//! - Hop delay (us) - Default: 2700 microseconds.
+//!    - The delay between hopping to the next channel. Must be bigger than the time it takes for
+//!      the PTX to send all its retransmissions. Approximately calculated as: (maximum number of
+//!      retransmissions * retransmit delay) + PRX ack delay. Where the PRX ack delay is
+//!      calculated as 165 + (4 * N), where N is the number of bytes in the payload.
 //!
 //! # Supported devices and crate features
 //!
@@ -110,6 +116,7 @@ const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
 const ENABLED_PIPES: u8 = 0xFF;
+const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
 const RF_CHANNEL_MAP: &[u8] = &[
     5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80
 ];
@@ -204,11 +211,12 @@ impl Default for Config {
             wait_for_ack_timeout: RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS,
             retransmit_delay: RETRANSMIT_DELAY,
             maximum_transmit_attempts: MAXIMUM_TRANSMIT_ATTEMPTS,
-            //hop_delay: MAXIMUM_TRANSMIT_ATTEMPTS as u16 * (RETRANSMIT_DELAY+RAMP_UP_TIME,
+            hop_delay: (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
+                + 165 + (4 * MAXIMUM_PAYLOAD_SIZE as u32),
             //sync_hop_delay: SYNC_HOP_DELAY_US,
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
-            maximum_payload_size: 252,
+            maximum_payload_size: MAXIMUM_PAYLOAD_SIZE,
             seed: 0x12345678,
         }
     }
@@ -228,6 +236,7 @@ impl Default for Config {
 ///     .wait_for_ack_timeout(50)
 ///     .retransmit_delay(240)
 ///     .maximum_transmit_attempts(4)
+///     .hop_delay(2500)
 ///     .enabled_pipes(0x01)
 ///     .seed(0x12345678)
 ///     .check();
@@ -244,6 +253,7 @@ impl Default for Config {
 /// | Ack Timeout                         | 120 us        |
 /// | Retransmit Delay                    | 500 us        |
 /// | Maximum number of transmit attempts | 3             |
+/// | Hop Delay                           | 2700 us       |
 /// | Enabled Pipes                       | 0xFF          |
 /// | Tx Power                            | 0dBm          |
 /// | Maximum payload size                | 252 bytes     |
@@ -277,6 +287,12 @@ impl ConfigBuilder {
         self
     }
 
+    /// Sets the hop delay
+    pub fn hop_delay(mut self, micros: u32) -> Self {
+        self.0.hop_delay = micros;
+        self
+    }
+
     /// Sets enabled pipes for receiving
     pub fn enabled_pipes(mut self, enabled_pipes: u8) -> Self {
         self.0.enabled_pipes = enabled_pipes;
@@ -295,6 +311,7 @@ impl ConfigBuilder {
         self
     }
 
+    /// Sets the seed for the random number generator
     pub fn seed(mut self, seed: u64) -> Self {
         self.0.seed = seed;
         self
@@ -307,7 +324,11 @@ impl ConfigBuilder {
             || self.0.retransmit_delay <= RAMP_UP_TIME;
         let bad_size = self.0.maximum_payload_size > 252;
 
-        if bad_ack_timeout || bad_retransmit_delay || bad_size {
+        let bad_hop_delay = self.0.hop_delay 
+            < (self.0.maximum_transmit_attempts as u32 * self.0.retransmit_delay as u32) 
+            + 165 + (4 * self.0.maximum_payload_size as u32);
+
+        if bad_ack_timeout || bad_retransmit_delay || bad_size || bad_hop_delay {
             Err(Error::InvalidParameters)
         } else {
             Ok(self.0)
