@@ -219,7 +219,7 @@ impl Default for Config {
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: MAXIMUM_PAYLOAD_SIZE,
-            seed: 0x12345678,
+            seed: SEED,
         }
     }
 }

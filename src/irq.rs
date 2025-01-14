@@ -63,7 +63,7 @@ pub struct IrqTimer<T: EsbTimer> {
 
 impl<T: EsbTimer> IrqTimer<T> {
     /// Must be called inside the timer interrupt handler.
-    pub fn timer_interrupt(&mut self) -> (bool, bool) {
+    pub fn timer_interrupt(&mut self) {
         // Check which event triggered the timer
         let retransmit_event = T::is_retransmit_pending();
         let ack_timeout_event = T::is_ack_pending();
@@ -89,8 +89,6 @@ impl<T: EsbTimer> IrqTimer<T> {
         }
         self.timer_flag.store(true, Ordering::Release);
         NVIC::pend(Interrupt::RADIO);
-
-        (retransmit_event, ack_timeout_event)
     }
 }
 
@@ -275,15 +273,16 @@ where
     Timer: EsbTimer,
 {
     /// Must be called inside the radio interrupt handler
-    pub fn radio_interrupt(&mut self) -> Result<(StatePTX, u8), Error> {
+    pub fn radio_interrupt(&mut self) -> Result<(StatePTX, StatePTX, u8), Error> {
         let Events { disabled, timer } = self.check_and_clear_flags();
 
         // We only trigger the interrupt in these three events, if we didn't trigger it then the
         // user did.
         let user_event = !disabled && !timer;
+        let initial_state = self.state;
 
         if user_event && self.state != StatePTX::IdleTx {
-            return Ok((self.state, self.radio.current_rf_channel()));
+            return Ok((initial_state, self.state, self.radio.current_rf_channel()));
         }
 
         match self.state {
@@ -385,7 +384,6 @@ where
                 // disabled state, we can change the channel
                 debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
                 if self.hop_channel().is_err(){
-                    let state = self.radio.get_radio_state();
                     return Err(Error::RadioBusy);
                 }
 
@@ -396,7 +394,7 @@ where
             StatePTX::HopSyncChannel => {
                 // When we arrive here, the transmitter has been put in the 
                 // disabled state, we can change the channel
-                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                debug_assert!(disabled, "HopSyncChannel de: {}, te: {}", disabled, timer);
                 if self.hop_to_sync_channel().is_err(){
                     return Err(Error::RadioBusy);
                 }
@@ -405,7 +403,7 @@ where
                 self.state = StatePTX::IdleTx;
             }
         }
-        Ok((self.state, self.radio.current_rf_channel()))
+        Ok((initial_state, self.state, self.radio.current_rf_channel()))
     }
 
     fn send_packet(&mut self) {
@@ -435,15 +433,16 @@ where
     Timer: EsbTimer,
 {
     /// Must be called inside the radio interrupt handler
-    pub fn radio_interrupt(&mut self) -> Result<(StatePRX, u8), Error> {
+    pub fn radio_interrupt(&mut self) -> Result<(StatePRX, StatePRX, u8), Error> {
         let Events { disabled, timer } = self.check_and_clear_flags();
 
         // We only trigger the interrupt in these three events, if we didn't trigger it then the
         // user did.
         let user_event = !disabled && !timer;
+        let initial_state = self.state;
 
         if user_event && self.state != StatePRX::IdleRx {
-            return Ok((self.state, self.radio.current_rf_channel()));
+            return Ok((initial_state, self.state, self.radio.current_rf_channel()));
         }
 
         match self.state {
@@ -454,14 +453,14 @@ where
 
                         self.radio.prepare_for_hop();
                         self.state = StatePRX::HopChannel;
-                        return Ok((self.state, self.radio.current_rf_channel()));
+                        return Ok((initial_state, self.state, self.radio.current_rf_channel()));
                     }
                     if self.sync_flag.load(Ordering::Acquire) {
                         self.sync_flag.store(false, Ordering::Release);
 
                         self.radio.prepare_for_hop();
                         self.state = StatePRX::HopSyncChannel;
-                        return Ok((self.state, self.radio.current_rf_channel()));
+                        return Ok((initial_state, self.state, self.radio.current_rf_channel()));
                     }
                 }
 
@@ -535,7 +534,6 @@ where
                 // disabled state, we can change the channel
                 debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
                 if self.hop_channel().is_err(){
-                    let state = self.radio.get_radio_state();
                     return Err(Error::RadioBusy);
                 }
 
@@ -546,7 +544,7 @@ where
             StatePRX::HopSyncChannel => {
                 // When we arrive here, the receiver has been put in the 
                 // disabled state, we can change the channel
-                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                debug_assert!(disabled, "HopSyncChannel de: {}, te: {}", disabled, timer);
                 if self.hop_to_sync_channel().is_err(){
                     return Err(Error::RadioBusy);
                 }
@@ -555,7 +553,7 @@ where
                 self.state = StatePRX::Receiver;
             }
         }
-        Ok((self.state, self.radio.current_rf_channel()))
+        Ok((initial_state, self.state, self.radio.current_rf_channel()))
     }
 
     /// Changes esb to the receiving state

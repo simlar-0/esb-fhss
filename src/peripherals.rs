@@ -188,12 +188,6 @@ where
         self.radio.intenclr.write(|w| w.disabled().set_bit());
     }
 
-    // Goes to the Disabled state
-    #[inline]
-    pub(crate) fn disable(&mut self) {
-        self.radio.tasks_disable.write(|w| unsafe { w.bits(1) });
-    }
-
     // Disables the radio and the `radio disabled` interrupt
     pub(crate) fn stop(&mut self, drop_grants: bool) {
         self.radio
