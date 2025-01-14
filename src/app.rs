@@ -107,13 +107,14 @@ where
 ///
 /// Default values:
 ///
-/// | Field      | Default Value            |
-/// | :---       | :---                     |
-/// | base0      | [0xE7, 0xE7, 0xE7, 0xE7] |
-/// | base1      | [0xC2, 0xC2, 0xC2, 0xC2] |
-/// | prefixes0  | [0xE7, 0xC2, 0xC3, 0xC4] |
-/// | prefixes1  | [0xC5, 0xC6, 0xC7, 0xC8] |
-/// | rf_channel | 2                        |
+/// | Field             | Default Value            |
+/// | :---              | :---                     |
+/// | base0             | [0xE7, 0xE7, 0xE7, 0xE7] |
+/// | base1             | [0xC2, 0xC2, 0xC2, 0xC2] |
+/// | prefixes0         | [0xE7, 0xC2, 0xC3, 0xC4] |
+/// | prefixes1         | [0xC5, 0xC6, 0xC7, 0xC8] |
+/// | rf_sync_channel   | 5                        |
+/// | rf_map            | [5, 10, ..., 70, 75, 80] |
 ///
 pub struct Addresses {
     /// Base address for pipe 0
@@ -124,7 +125,7 @@ pub struct Addresses {
     pub(crate) prefixes0: [u8; 4],
     /// `prefixes1` - Prefixes for pipes 4-7, in order
     pub(crate) prefixes1: [u8; 4],
-    /// Channel to be used by the radio hardware (must be between 0 and 100)
+    /// Channel to be used by the radio hardware (must be between 0 and 100), for syncing.
     pub(crate) rf_sync_channel: u8,
     /// RF channel map
     pub(crate) rf_channel_map: &'static [u8],
@@ -137,7 +138,7 @@ impl Addresses {
     /// * `base1` - Base address for pipe 1-7.
     /// * `prefixes0` - Prefixes for pipes 0-3, in order.
     /// * `prefixes1` - Prefixes for pipes 4-7, in order.
-    /// * `rf_channel` - Channel to be used by the radio hardware (must be between 0 and 100).
+    /// * `rf_sync_channel` - Channel to be used by the radio hardware (must be between 0 and 100), for syncing.
     ///
     /// # Panics
     ///
@@ -147,10 +148,11 @@ impl Addresses {
         base1: [u8; 4],
         prefixes0: [u8; 4],
         prefixes1: [u8; 4],
-        rf_channel: u8,
+        rf_sync_channel: u8,
+        rf_channel_map: &'static [u8],
     ) -> Result<Self, Error> {
         // TODO(AJM): Move to a builder pattern here?
-        if rf_channel > 100 {
+        if rf_sync_channel > 100 {
             return Err(Error::InvalidParameters);
         }
         Ok(Self {
@@ -158,8 +160,8 @@ impl Addresses {
             base1,
             prefixes0,
             prefixes1,
-            rf_sync_channel: rf_channel,
-            rf_channel_map: RF_CHANNEL_MAP,
+            rf_sync_channel,
+            rf_channel_map
         })
     }
 }

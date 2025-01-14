@@ -37,12 +37,17 @@
 //!       After all the attempts are carried out, the driver will drop the packet and proceed to
 //!       transmit the next one in the queue.
 //! 
-//! - Hop delay (us) - Default: 2700 microseconds.
-//!    - The delay between hopping to the next channel. Must be bigger than the time it takes for
-//!      the PTX to send all its retransmissions. Approximately calculated as: (maximum number of
-//!      retransmissions * retransmit delay) + PRX ack delay. Where the PRX ack delay is
-//!      calculated as 165 + (4 * N), where N is the number of bytes in the payload.
+//! - (PRX ONLY) Hop delay (us) - Default: 2700 microseconds.
+//!    - The delay between receiving a transmission from PTX and hopping to the next channel. 
+//!      Should be bigger than the time it takes for the PTX to send all its retransmissions,
+//!      the PRX to send an acknowledgement. Must be less than the sync delay.
+//!      Approximately calculated as: (number of retransmission attempts * retransmit delay) + PRX ack delay. 
+//!      Where the PRX ack delay is calculated as 165 + (4 * N), where N is the number of bytes in the payload.
 //!
+//! - (PRX ONLY) Sync delay (us) - Default: 1_500_000 microseconds. (Assuming PTX transmission period is 1s)
+//!    - The delay between hopping to the sync channel, if no packet is received in the current
+//!      channel. Must be greater than the PTX transmission period.
+//! 
 //! # Supported devices and crate features
 //!
 //! | Device   | Feature |
@@ -115,7 +120,7 @@ const RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS: u16 = 120;
 const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
-const FALLBACK_SYNC_DELAY_US: u32 = 2_500_000; // Assuming PTX transmission period is 2ms
+const FALLBACK_SYNC_DELAY_US: u32 = 1_500_000;
 const ENABLED_PIPES: u8 = 0xFF;
 const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
 const SEED: u64 = 0x12345678;
@@ -181,18 +186,11 @@ pub struct Config {
     retransmit_delay: u16,
     /// Maximum number of transmit attempts when an acknowledgement is not received
     maximum_transmit_attempts: u8,
-    
     /// Number of microseconds to wait before hopping to the next channel
-    /// Must be bigger than the time it takes for the PTX to send all its retransmissions
-    /// Approximately calculated as the maximum number of retransmissions times the retransmit delay
-    /// plus the ACK delay (PRX recieves the packet and sends the ack)
-    /// ACK_DELAY = 165 + (4*N), where N is the number of bytes in the payload
     hop_delay: u32,
     /// Number of microseconds to wait before hopping to the sync channel, if no packet is received
     /// in the current channel
-    /// Must be greater than the the PTX transmission period.
     sync_delay: u32,
-    
     /// A bit mask representing the pipes that the radio must listen while receiving, the LSb is
     /// pipe zero
     enabled_pipes: u8,
@@ -295,6 +293,12 @@ impl ConfigBuilder {
         self
     }
 
+    /// Sets the sync delay
+    pub fn sync_delay(mut self, micros: u32) -> Self {
+        self.0.sync_delay = micros;
+        self
+    }
+
     /// Sets enabled pipes for receiving
     pub fn enabled_pipes(mut self, enabled_pipes: u8) -> Self {
         self.0.enabled_pipes = enabled_pipes;
@@ -328,9 +332,12 @@ impl ConfigBuilder {
 
         let bad_hop_delay = self.0.hop_delay 
             < (self.0.maximum_transmit_attempts as u32 * self.0.retransmit_delay as u32) 
-            + 165 + (4 * self.0.maximum_payload_size as u32);
+            + 165 + (4 * self.0.maximum_payload_size as u32)
+            || self.0.hop_delay > self.0.sync_delay;
 
-        if bad_ack_timeout || bad_retransmit_delay || bad_size || bad_hop_delay {
+        let bad_sync_delay = self.0.sync_delay < self.0.hop_delay;
+
+        if bad_ack_timeout || bad_retransmit_delay || bad_size || bad_hop_delay || bad_sync_delay {
             Err(Error::InvalidParameters)
         } else {
             Ok(self.0)
