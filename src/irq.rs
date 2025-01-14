@@ -63,8 +63,8 @@ impl<T: EsbTimer> IrqTimer<T> {
         // Check which event triggered the timer
         let retransmit_event = T::is_retransmit_pending();
         let ack_timeout_event = T::is_ack_pending();
-        let hop_event = retransmit_event;
-        let sync_event = ack_timeout_event;
+        let hop_event = ack_timeout_event;
+        let sync_event = retransmit_event;
 
         if retransmit_event {
             T::clear_interrupt_retransmit();
@@ -281,7 +281,7 @@ where
         match self.state {
             StatePTX::IdleTx => {
                 // Interrupt received means that the user pushed a packet to the queue.
-                debug_assert!(user_event, "TransmitterTx de: {}, te: {}", disabled, timer);
+                debug_assert!(user_event, "IdleTx de: {}, te: {}", disabled, timer);
                 if user_event {
                     self.send_packet();
                 }
@@ -431,7 +431,6 @@ where
                 if timer {
                     if self.hop_flag.load(Ordering::Acquire) {
                         self.hop_flag.store(false, Ordering::Release);
-                        // The hop timer expired, we need to change the channel
 
                         self.radio.prepare_for_hop();
                         self.state = StatePRX::HopChannel;
@@ -440,7 +439,6 @@ where
                     if self.sync_flag.load(Ordering::Acquire) {
                         self.sync_flag.store(false, Ordering::Release);
 
-                        // The sync timer expired, we need to change the channel
                         self.radio.prepare_for_hop();
                         self.state = StatePRX::HopSyncChannel;
                         return Ok((self.state, self.radio.current_rf_channel()));
@@ -471,8 +469,10 @@ where
                         self.radio.complete_rx_no_ack(None);
                     }
                     RxPayloadState::Ack => {
-                        // Start the hop timer
+                        // Start the hop timers
+                        self.timer.set_interrupt_sync(self.config.sync_delay);
                         self.timer.set_interrupt_hop(self.config.hop_delay);
+
                         self.state = StatePRX::TransmittingAck;
                     }
                     RxPayloadState::RepeatedAck => {
@@ -504,7 +504,7 @@ where
             StatePRX::IdleRx => {
                 debug_assert!(
                     user_event,
-                    "TransmittingRepeatedAck de: {}, te: {}",
+                    "IdleRx de: {}, te: {}",
                     disabled, timer
                 );
                 self.start_receiving()?;

@@ -115,8 +115,10 @@ const RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS: u16 = 120;
 const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
+const FALLBACK_SYNC_DELAY_US: u32 = 2_500_000; // Assuming PTX transmission period is 2ms
 const ENABLED_PIPES: u8 = 0xFF;
 const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
+const SEED: u64 = 0x12345678;
 const RF_CHANNEL_MAP: &[u8] = &[
     5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80
 ];
@@ -188,8 +190,8 @@ pub struct Config {
     hop_delay: u32,
     /// Number of microseconds to wait before hopping to the sync channel, if no packet is received
     /// in the current channel
-    /// Must be greater than the hop_delay and less than the PTX transmission period.
-    //sync_hop_delay: u16,
+    /// Must be greater than the the PTX transmission period.
+    sync_delay: u32,
     
     /// A bit mask representing the pipes that the radio must listen while receiving, the LSb is
     /// pipe zero
@@ -213,7 +215,7 @@ impl Default for Config {
             maximum_transmit_attempts: MAXIMUM_TRANSMIT_ATTEMPTS,
             hop_delay: (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
                 + 165 + (4 * MAXIMUM_PAYLOAD_SIZE as u32),
-            //sync_hop_delay: SYNC_HOP_DELAY_US,
+            sync_delay: FALLBACK_SYNC_DELAY_US,
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: MAXIMUM_PAYLOAD_SIZE,

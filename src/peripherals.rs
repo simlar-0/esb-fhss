@@ -607,7 +607,7 @@ macro_rules! impl_timer {
                 }
 
                 // PTX: CC[0] will be used for the retransmit timeout and CC[1] will be used for the ack timeout
-                // PRX: CC[0] will be used for the hop timeout and CC[1] will be used for the fallback sync timeout
+                // PRX: CC[0] will be used for the fallback sync timeout and CC[1] will be used for the hop timeout
 
                 // PTX methods
 
@@ -672,16 +672,6 @@ macro_rules! impl_timer {
 
                 #[inline]
                 fn set_interrupt_hop(&mut self, micros: u32) {
-                    self.cc[0].write(|w| unsafe { w.bits(micros as u32) });
-                    self.events_compare[0].reset();
-                    self.intenset.write(|w| w.compare0().set());
-
-                    // Clears and starts the counter
-                    self.tasks_clear.write(|w| unsafe { w.bits(1) });
-                    self.tasks_start.write(|w| unsafe { w.bits(1) });
-                }
-
-                fn set_interrupt_sync(&mut self, micros: u32) {
                     // get current counter
                     self.tasks_capture[1].write(|w| unsafe { w.bits(1) });
                     let current_counter = self.cc[1].read().bits();
@@ -689,6 +679,16 @@ macro_rules! impl_timer {
                     self.cc[1].write(|w| unsafe { w.bits(current_counter + micros as u32) });
                     self.events_compare[1].reset();
                     self.intenset.write(|w| w.compare1().set());
+                }
+
+                fn set_interrupt_sync(&mut self, micros: u32) {
+                    self.cc[0].write(|w| unsafe { w.bits(micros as u32) });
+                    self.events_compare[0].reset();
+                    self.intenset.write(|w| w.compare0().set());
+
+                    // Clears and starts the counter
+                    self.tasks_clear.write(|w| unsafe { w.bits(1) });
+                    self.tasks_start.write(|w| unsafe { w.bits(1) });
                 }
 
                 #[inline]
