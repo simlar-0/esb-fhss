@@ -6,12 +6,16 @@ pub struct Rng {
 }
 
 impl Rng {
-    pub fn new(seed: u64) -> Self {
+    pub(crate) fn new(seed: u64) -> Self {
         let rng = Xoshiro128Plus::seed_from_u64(seed);
         Self { rng }
     }
 
-    pub fn next(&mut self, max: u8) -> u8 {
+    pub(crate) fn next(&mut self, max: u8) -> u8 {
         (self.rng.next_u32() % max as u32) as u8
+    }
+
+    pub(crate) fn reset(&mut self, seed: u64) {
+        self.rng = Xoshiro128Plus::seed_from_u64(seed);
     }
 }

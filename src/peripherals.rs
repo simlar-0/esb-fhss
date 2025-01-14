@@ -188,6 +188,12 @@ where
         self.radio.intenclr.write(|w| w.disabled().set_bit());
     }
 
+    // Goes to the Disabled state
+    #[inline]
+    pub(crate) fn disable(&mut self) {
+        self.radio.tasks_disable.write(|w| unsafe { w.bits(1) });
+    }
+
     // Disables the radio and the `radio disabled` interrupt
     pub(crate) fn stop(&mut self, drop_grants: bool) {
         self.radio
@@ -272,9 +278,6 @@ where
         if let Some(grant) = self.tx_grant.take() {
             grant.release();
         }
-
-        // It will be enabled again in a call to `transmit`.
-        self.disable_disabled_interrupt();
     }
 
     // Must be called after the end of TX if the user requested for an ack.
@@ -522,8 +525,6 @@ where
                 .write(|w| unsafe { w.bits(grant.dma_pointer() as u32) });
             self.rx_grant = Some(grant);
         }
-
-        // ADD HOPPING HERE?
 
         self.radio.shorts.modify(|_, w| w.disabled_txen().enabled());
         self.radio.intenset.write(|w| w.disabled().set_bit());

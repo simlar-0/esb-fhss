@@ -28,6 +28,10 @@ pub enum StatePTX {
     TransmitterWaitAck,
     /// ESB on PTX state waiting for the retransmit timeout.
     TransmitterWaitRetransmit,
+    /// Hopping to the next channel
+    HopChannel,
+    /// Hopping to the sync channel
+    HopSyncChannel,
 }
 
 /// The current state of the radio when in PRX mode
@@ -59,7 +63,7 @@ pub struct IrqTimer<T: EsbTimer> {
 
 impl<T: EsbTimer> IrqTimer<T> {
     /// Must be called inside the timer interrupt handler.
-    pub fn timer_interrupt(&mut self) {
+    pub fn timer_interrupt(&mut self) -> (bool, bool) {
         // Check which event triggered the timer
         let retransmit_event = T::is_retransmit_pending();
         let ack_timeout_event = T::is_ack_pending();
@@ -85,6 +89,8 @@ impl<T: EsbTimer> IrqTimer<T> {
         }
         self.timer_flag.store(true, Ordering::Release);
         NVIC::pend(Interrupt::RADIO);
+
+        (retransmit_event, ack_timeout_event)
     }
 }
 
@@ -201,6 +207,8 @@ where
 
     pub(crate) fn hop_to_sync_channel(&mut self) -> Result<(), Error>{
         if self.radio.set_rf_channel(self.addresses.rf_sync_channel).is_ok(){
+            // Reset the RNG seed
+            self.rng.reset(self.config.seed);
             Ok(())
         } else {
             Err(Error::RadioBusy)
@@ -289,12 +297,9 @@ where
             StatePTX::TransmitterTxNoAck => {
                 // Transmission ended
                 self.radio.finish_tx_no_ack();
-                // Hop to next channel here, no waiting for ack
-                if self.hop_channel().is_err(){
-                    let state = self.radio.get_radio_state();
-                    return Err(Error::RadioBusy);
-                }
-                self.send_packet();
+     
+                self.state = StatePTX::HopChannel;
+                self.radio.prepare_for_hop();
             }
             StatePTX::TransmitterTx => {
                 debug_assert!(disabled, "TransmitterTx de: {}, te: {}", disabled, timer);
@@ -330,16 +335,11 @@ where
                         // Everything went fine, `clear_interrupt_retransmit` also resets and stops
                         // the timer
 
-                        // Hop to next channel here, the ack was received
-                        // No TX or RX is happening here, so we can safely change the channel
-                        if self.hop_channel().is_err(){
-                            let state = self.radio.get_radio_state();
-                            return Err(Error::RadioBusy);
-                        }
-
                         Timer::clear_interrupt_retransmit();
                         self.attempts = 0;
-                        self.send_packet();
+
+                        self.radio.prepare_for_hop();
+                        self.state = StatePTX::HopChannel;
                     } else {
                         // CRC mismatch, wait for retransmission
                         retransmit = true;
@@ -347,6 +347,7 @@ where
                 } else {
                     debug_assert!(timer, "TransmitterWaitAck de: {}, te: {}", disabled, timer);
                     // Ack timeout
+                    Timer::clear_interrupt_ack();
                     retransmit = true;
                 }
                 if retransmit {
@@ -364,14 +365,8 @@ where
                     }
                     self.attempts = 0;
 
-                    // Hop to sync channel here, we have reached the maximum number of attempts
-                    // The radio is disabled, so we can safely change the channel
-                    if self.hop_to_sync_channel().is_err(){
-                        let state = self.radio.get_radio_state();
-                        return Err(Error::RadioBusy);
-                    }
-
-                    self.send_packet();
+                    self.radio.prepare_for_hop();
+                    self.state = StatePTX::HopSyncChannel;
                     return Err(Error::MaximumAttempts);
                 }
             }
@@ -383,6 +378,31 @@ where
                 );
                 // The timer interrupt cleared and stopped the timer by now
                 self.send_packet();
+            }
+
+            StatePTX::HopChannel => {
+                // When we arrive here, the transmitter has been put in the 
+                // disabled state, we can change the channel
+                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                if self.hop_channel().is_err(){
+                    let state = self.radio.get_radio_state();
+                    return Err(Error::RadioBusy);
+                }
+
+                self.radio.disable_disabled_interrupt();
+                self.state = StatePTX::IdleTx;
+            }
+
+            StatePTX::HopSyncChannel => {
+                // When we arrive here, the transmitter has been put in the 
+                // disabled state, we can change the channel
+                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
+                if self.hop_to_sync_channel().is_err(){
+                    return Err(Error::RadioBusy);
+                }
+
+                self.radio.disable_disabled_interrupt();
+                self.state = StatePTX::IdleTx;
             }
         }
         Ok((self.state, self.radio.current_rf_channel()))
@@ -528,7 +548,6 @@ where
                 // disabled state, we can change the channel
                 debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
                 if self.hop_to_sync_channel().is_err(){
-                    let state = self.radio.get_radio_state();
                     return Err(Error::RadioBusy);
                 }
 
