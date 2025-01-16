@@ -133,8 +133,6 @@ const ENABLED_PIPES: u8 = 0xFF;
 
 const TRANSMIT_INTERVAL: u32 = 1_000_000;
 const PRE_LISTEN_WINDOW_US: u32 = 500;
-const LISTEN_WINDOW: u32 = (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
-    + 165 + (5 * MAXIMUM_PAYLOAD_SIZE as u32);
 const SYNC_TIMEOUT_US: u32 = 500;
 const SEED: u64 = 0x12345678;
 const RF_CHANNEL_MAP: &[u8] = &[
@@ -242,7 +240,8 @@ impl Default for Config {
 
 impl Config {
     pub fn compute_retransmit_window(&self) -> u32 {
-        (self.maximum_transmit_attempts as u32 * self.retransmit_delay as u32) + 565 + (5 * self.maximum_payload_size as u32)
+        225 + RAMP_UP_TIME as u32 + (self.maximum_transmit_attempts as u32 * self.retransmit_delay as u32)
+        + ((4 * self.maximum_payload_size as u32) * ((self.maximum_transmit_attempts + 1) as u32))
     }
 
     pub fn compute_sync_timeout(&self) -> u32 {

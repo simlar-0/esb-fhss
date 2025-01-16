@@ -283,14 +283,23 @@ where
         let user_event = !disabled && !timer;
         let initial_state = self.state;
 
+        // If we reach this point something went wrong, we must resynchronize
         if user_event && self.state != StatePTX::IdleTx {
+            self.radio.stop(true);
+            self.radio.prepare_for_hop();
+            self.state = StatePTX::HopSyncChannel;
+
             return Ok((initial_state, self.state, self.radio.current_rf_channel()));
         }
 
         match self.state {
             StatePTX::IdleTx => {
+                // The timer interrupt might have been triggered just after hopping, check and clear
+                if timer {
+                    Timer::clear_interrupt_retransmit();
+                    Timer::clear_interrupt_ack();
+                }
                 // Interrupt received means that the user pushed a packet to the queue.
-                debug_assert!(user_event, "IdleTx de: {}, te: {}", disabled, timer);
                 if user_event {
                     self.send_packet();
                 }

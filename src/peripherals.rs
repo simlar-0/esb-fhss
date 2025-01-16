@@ -551,7 +551,7 @@ pub trait EsbTimer: sealed::Sealed {
     fn init(&mut self);
 
     /// Returns the current value of the counter.
-    fn get_counter(&self, cc: u8) -> u32;
+    fn get_counter(&mut self) -> u32;
 
     /// Configures the timer's interrupt used for the retransmit, to fire after a given time in
     /// micro seconds.
@@ -601,9 +601,9 @@ macro_rules! impl_timer {
                 }
 
                 #[inline]
-                fn get_counter(&self, cc: u8) -> u32 {
-                    self.tasks_capture[cc as usize].write(|w| unsafe { w.bits(1) });
-                    self.cc[cc as usize].read().bits()
+                fn get_counter(&mut self) -> u32 {
+                    self.tasks_capture[0].write(|w| unsafe { w.bits(1) });
+                    self.cc[0].read().bits()
                 }
 
                 // PTX: CC[0] will be used for the retransmit timeout and CC[1] will be used for the ack timeout
