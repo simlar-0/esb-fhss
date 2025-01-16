@@ -19,6 +19,7 @@ Enhanced ShockBurst is a trademark of Nordic Semiconductor ASA.
 - **Power saving**: Optional feature which turns of the PRX radio until a pre-listen window prior to the expected transmission interval.
 
 ## Protocol
+![Protocol Workflow](protocol.png)
 
 The FHSS extension operates by dividing communication into distinct phases: **Synchronization**, **Successful Communication**, and **Failure Recovery**.
 
