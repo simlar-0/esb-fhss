@@ -128,7 +128,7 @@ where
     pub(crate) timer_flag: &'static AtomicBool,
 
     /// Flag to determine if the hop timer caused the interrupt
-    pub(crate) hop_flag: &'static AtomicBool,
+    pub(crate) hop_or_listen_flag: &'static AtomicBool,
 
     /// Flag to determine if the sync timer caused the interrupt
     pub(crate) sync_flag: &'static AtomicBool,
@@ -168,7 +168,7 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
-            hop_flag: self.hop_flag,
+            hop_or_listen_flag: self.hop_or_listen_flag,
             sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
@@ -239,7 +239,7 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
-            hop_flag: self.hop_flag,
+            hop_or_listen_flag: self.hop_or_listen_flag,
             sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
@@ -258,7 +258,7 @@ where
             addresses: self.addresses,
             attempts: 0,
             timer_flag: self.timer_flag,
-            hop_flag: self.hop_flag,
+            hop_or_listen_flag: self.hop_or_listen_flag,
             sync_flag: self.sync_flag,
             config: self.config,
             rng: self.rng,
@@ -297,8 +297,8 @@ where
                 // Transmission ended
                 self.radio.finish_tx_no_ack();
      
-                self.state = StatePTX::HopChannel;
                 self.radio.prepare_for_hop();
+                self.state = StatePTX::HopChannel;
             }
             StatePTX::TransmitterTx => {
                 debug_assert!(disabled, "TransmitterTx de: {}, te: {}", disabled, timer);
@@ -448,10 +448,13 @@ where
         match self.state {
             StatePRX::Receiver => {
                 if timer {
-                    if self.hop_flag.load(Ordering::Acquire) {
-                        self.hop_flag.store(false, Ordering::Release);
+                    if self.hop_or_listen_flag.load(Ordering::Acquire) {
+                        self.hop_or_listen_flag.store(false, Ordering::Release);
 
-                        self.radio.prepare_for_hop();
+                        self.timer.set_interrupt_hop_or_listen(self.config.compute_hop_delay());
+
+                        // Turn off the radio until the next pre-listen window
+                        self.radio.stop(false);
                         self.state = StatePRX::HopChannel;
                         return Ok((initial_state, self.state, self.radio.current_rf_channel()));
                     }
@@ -471,13 +474,6 @@ where
                     // Do nothing, the radio will return to rx
                     RxPayloadState::BadCRC => {}
                     RxPayloadState::NoAck => {
-                        // When we arrive here, the receiver has finished receiving the packet
-                        // and no ack is transmitted, we can change the channel
-                        if self.hop_channel().is_err(){
-                            let state = self.radio.get_radio_state();
-                            panic!("Error changing channel, state: {:?}", state);
-                        }
-
                         self.prepare_receiver(|this, grant| {
                             this.radio.complete_rx_no_ack(Some(grant));
                             Ok(())
@@ -488,9 +484,9 @@ where
                         self.radio.complete_rx_no_ack(None);
                     }
                     RxPayloadState::Ack => {
-                        // Start the hop timers
-                        self.timer.set_interrupt_sync(self.config.sync_delay);
-                        self.timer.set_interrupt_hop(self.config.hop_delay);
+                        self.timer.set_interrupt_sync(self.config.compute_sync_timeout());
+                        // Listen window to listen for PTX retransmissions, if any
+                        self.timer.set_interrupt_hop_or_listen(self.config.compute_listen_window());
 
                         self.state = StatePRX::TransmittingAck;
                     }
@@ -532,13 +528,17 @@ where
             StatePRX::HopChannel => {
                 // When we arrive here, the receiver has been put in the 
                 // disabled state, we can change the channel
-                debug_assert!(disabled, "HopChannel de: {}, te: {}", disabled, timer);
-                if self.hop_channel().is_err(){
-                    return Err(Error::RadioBusy);
-                }
+                debug_assert!(timer, "HopChannel de: {}, te: {}", disabled, timer);
+                if self.hop_or_listen_flag.load(Ordering::Acquire) {
+                    self.hop_or_listen_flag.store(false, Ordering::Release);
 
-                self.radio.enable_rx();
-                self.state = StatePRX::Receiver;
+                    if self.hop_channel().is_err(){
+                        return Err(Error::RadioBusy);
+                    }
+    
+                    self.radio.complete_rx_hop();
+                    self.state = StatePRX::Receiver;
+                }
             }
 
             StatePRX::HopSyncChannel => {
@@ -549,7 +549,7 @@ where
                     return Err(Error::RadioBusy);
                 }
 
-                self.radio.enable_rx();
+                self.radio.complete_rx_hop();
                 self.state = StatePRX::Receiver;
             }
         }

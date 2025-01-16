@@ -112,7 +112,7 @@ where
             addresses,
             attempts: 0,
             timer_flag: &self.timer_flag,
-            hop_flag: &self.hop_flag,
+            hop_or_listen_flag: &self.hop_flag,
             sync_flag: &self.sync_flag,
             config,
             rng: Rng::new(config.seed),

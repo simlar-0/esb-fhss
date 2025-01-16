@@ -358,11 +358,6 @@ where
         self.rx_grant = Some(rx_buf);
     }
 
-    pub(crate) fn enable_rx(&mut self) {
-        self.radio.shorts.modify(|_, w| w.disabled_txen().enabled());
-        self.radio.tasks_rxen.write(|w| unsafe { w.bits(1) });
-    }
-
     // Check the received packet.
     #[inline]
     pub(crate) fn check_packet(
@@ -531,9 +526,19 @@ where
     /// Must be called before hopping to a new channel, using the timer interrupt
     /// to trigger the hop. Puts the radio in a state where it can change the channel.
     pub(crate) fn prepare_for_hop(&mut self) {
+        self.radio.intenset.write(|w| w.disabled().set_bit());
         self.radio.shorts.modify(|_, w| w.disabled_txen().disabled().disabled_rxen().disabled());
         self.radio.tasks_disable.write(|w| unsafe { w.bits(1) });
     }
+
+    /// Must be called after the timer interrupt triggers the hop. Puts the radio in a state where
+    /// it can receive packets again.
+    pub(crate) fn complete_rx_hop(&mut self) {
+        self.radio.shorts.modify(|_, w| w.disabled_txen().enabled());
+        self.radio.intenset.write(|w| w.disabled().set_bit());
+        self.radio.tasks_rxen.write(|w| unsafe { w.bits(1) });
+    }
+
 }
 
 mod sealed {
@@ -570,7 +575,7 @@ pub trait EsbTimer: sealed::Sealed {
 
     /// Configures the timer's interrupt used for hop timeout, to fire after a given
     /// time in micro seconds.
-    fn set_interrupt_hop(&mut self, micros: u32);
+    fn set_interrupt_hop_or_listen(&mut self, micros: u32);
 
     /// Configures the timer's interrupt used for sync timeout, to fire after a given
     /// time in micro seconds.
@@ -602,7 +607,6 @@ macro_rules! impl_timer {
                 }
 
                 // PTX: CC[0] will be used for the retransmit timeout and CC[1] will be used for the ack timeout
-                // PRX: CC[0] will be used for the fallback sync timeout and CC[1] will be used for the hop timeout
 
                 // PTX methods
 
@@ -663,15 +667,12 @@ macro_rules! impl_timer {
                     timer.events_compare[1].read().bits() == 1u32
                 }
 
+                // PRX: CC[0] will be used for the fallback sync timeout and CC[1] will be used for the hop and listen timeout
                 // PRX methods
-
+                
                 #[inline]
-                fn set_interrupt_hop(&mut self, micros: u32) {
-                    // get current counter
-                    self.tasks_capture[1].write(|w| unsafe { w.bits(1) });
-                    let current_counter = self.cc[1].read().bits();
-
-                    self.cc[1].write(|w| unsafe { w.bits(current_counter + micros as u32) });
+                fn set_interrupt_hop_or_listen(&mut self, micros: u32) {
+                    self.cc[1].write(|w| unsafe { w.bits(micros as u32) });
                     self.events_compare[1].reset();
                     self.intenset.write(|w| w.compare1().set());
                 }

@@ -120,7 +120,11 @@ const RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS: u16 = 120;
 const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
-const FALLBACK_SYNC_DELAY_US: u32 = 1_500_000;
+const TRANSMIT_INTERVAL: u32 = 1_000_000;
+const PRE_LISTEN_WINDOW_US: u32 = 500;
+const LISTEN_WINDOW: u32 = (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
+    + 165 + (5 * MAXIMUM_PAYLOAD_SIZE as u32);
+const SYNC_TIMEOUT_US: u32 = 500;
 const ENABLED_PIPES: u8 = 0xFF;
 const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
 const SEED: u64 = 0x12345678;
@@ -186,11 +190,12 @@ pub struct Config {
     retransmit_delay: u16,
     /// Maximum number of transmit attempts when an acknowledgement is not received
     maximum_transmit_attempts: u8,
-    /// Number of microseconds to wait before hopping to the next channel
-    hop_delay: u32,
-    /// Number of microseconds to wait before hopping to the sync channel, if no packet is received
-    /// in the current channel
-    sync_delay: u32,
+    /// Number of microseconds between the start of two consecutive PTX transmissions
+    transmit_interval: u32,
+    /// Number of microseconds PRX will listen before the expected time to receive a packet
+    pre_listen_window: u32,
+    /// Number of microseconds to wait after the expected packet reception time before hopping to the sync channel
+    sync_timeout: u32,
     /// A bit mask representing the pipes that the radio must listen while receiving, the LSb is
     /// pipe zero
     enabled_pipes: u8,
@@ -211,14 +216,28 @@ impl Default for Config {
             wait_for_ack_timeout: RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS,
             retransmit_delay: RETRANSMIT_DELAY,
             maximum_transmit_attempts: MAXIMUM_TRANSMIT_ATTEMPTS,
-            hop_delay: (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
-                + 165 + (4 * MAXIMUM_PAYLOAD_SIZE as u32),
-            sync_delay: FALLBACK_SYNC_DELAY_US,
+            transmit_interval: TRANSMIT_INTERVAL,
+            pre_listen_window: 0,
+            sync_timeout: SYNC_TIMEOUT_US,
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: MAXIMUM_PAYLOAD_SIZE,
             seed: SEED,
         }
+    }
+}
+
+impl Config {
+    pub fn compute_listen_window(&self) -> u32 {
+        (self.maximum_transmit_attempts as u32 * self.retransmit_delay as u32) + 565 + (5 * self.maximum_payload_size as u32)
+    }
+
+    pub fn compute_sync_timeout(&self) -> u32 {
+        self.transmit_interval + self.sync_timeout
+    }
+
+    pub fn compute_hop_delay(&self) -> u32 {
+        self.transmit_interval - self.pre_listen_window - RAMP_UP_TIME as u32
     }
 }
 
@@ -253,7 +272,9 @@ impl Default for Config {
 /// | Ack Timeout                         | 120 us        |
 /// | Retransmit Delay                    | 500 us        |
 /// | Maximum number of transmit attempts | 3             |
-/// | Hop Delay                           | 2700 us       |
+/// | Transmit interval                   | 500_000 us    |
+/// | Pre-listen window                   | 500 us        |
+/// | Sync timeout                        | 500 us        |
 /// | Enabled Pipes                       | 0xFF          |
 /// | Tx Power                            | 0dBm          |
 /// | Maximum payload size                | 252 bytes     |
@@ -287,15 +308,21 @@ impl ConfigBuilder {
         self
     }
 
-    /// Sets the hop delay
-    pub fn hop_delay(mut self, micros: u32) -> Self {
-        self.0.hop_delay = micros;
+    /// Sets the transmit interval
+    pub fn transmit_interval(mut self, micros: u32) -> Self {
+        self.0.transmit_interval = micros;
         self
     }
 
-    /// Sets the sync delay
-    pub fn sync_delay(mut self, micros: u32) -> Self {
-        self.0.sync_delay = micros;
+    /// Sets the pre-listen window
+    pub fn pre_listen_window(mut self, micros: u32) -> Self {
+        self.0.pre_listen_window = micros;
+        self
+    }
+
+    /// Sets the sync timeout
+    pub fn sync_timeout(mut self, micros: u32) -> Self {
+        self.0.sync_timeout = micros;
         self
     }
 
@@ -330,14 +357,7 @@ impl ConfigBuilder {
             || self.0.retransmit_delay <= RAMP_UP_TIME;
         let bad_size = self.0.maximum_payload_size > 252;
 
-        let bad_hop_delay = self.0.hop_delay 
-            < (self.0.maximum_transmit_attempts as u32 * self.0.retransmit_delay as u32) 
-            + 165 + (4 * self.0.maximum_payload_size as u32)
-            || self.0.hop_delay > self.0.sync_delay;
-
-        let bad_sync_delay = self.0.sync_delay < self.0.hop_delay;
-
-        if bad_ack_timeout || bad_retransmit_delay || bad_size || bad_hop_delay || bad_sync_delay {
+        if bad_ack_timeout || bad_retransmit_delay || bad_size {
             Err(Error::InvalidParameters)
         } else {
             Ok(self.0)
