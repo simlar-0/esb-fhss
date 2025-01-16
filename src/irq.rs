@@ -375,8 +375,13 @@ where
                     }
                     self.attempts = 0;
 
-                    self.radio.prepare_for_hop();
-                    self.state = StatePTX::HopSyncChannel;
+                    if self.get_rf_channel() == self.addresses.rf_sync_channel {
+                        // We are in the sync channel
+                        self.send_packet();
+                    } else {
+                        self.radio.prepare_for_hop();
+                        self.state = StatePTX::HopSyncChannel;
+                    }
                     return Err(Error::MaximumAttempts);
                 }
             }
