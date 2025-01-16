@@ -21,7 +21,7 @@
 //! and the driver's methods should be called at the beginning of the interrupt handler. In
 //! the current implementation, the data rate is fixed at 2Mbps.
 //!
-//! There are three configurable options that directly affect the timing of the communication:
+//! There are seven configurable options that directly affect the timing of the communication:
 //!
 //! - Wait for acknowledgement timeout (us) - Default: 120 microseconds.
 //!     - It is used in PTX mode while sending a packet that requested for an acknowledgement. It
@@ -37,16 +37,24 @@
 //!       After all the attempts are carried out, the driver will drop the packet and proceed to
 //!       transmit the next one in the queue.
 //! 
-//! - (PRX ONLY) Hop delay (us) - Default: 2700 microseconds.
-//!    - The delay between receiving a transmission from PTX and hopping to the next channel. 
-//!      Should be bigger than the time it takes for the PTX to send all its retransmissions,
-//!      the PRX to send an acknowledgement. Must be less than the sync delay.
-//!      Approximately calculated as: (number of retransmission attempts * retransmit delay) + PRX ack delay. 
-//!      Where the PRX ack delay is calculated as 165 + (4 * N), where N is the number of bytes in the payload.
+//! - Transmit interval (us) - Default: 1_000_000 microseconds.
+//!     - The delay between the start of two consecutive PTX transmissions. The user is responsible
+//!       for calling the `start_tx` method at the end of the interval. Recommended to use a high 
+//!       frequency timer for this purpose to minimize variability.
+//! 
+//! - (PRX ONLY) Power save mode - Default: false.
+//!     - If enabled, the PRX radio will be powered off when not in use and powered on when at the
+//!       pre-listen window prior to the expected packet transmission interval. If not, the radio
+//!       will in RX mode continously, this allows for tighter timing requirements.
 //!
-//! - (PRX ONLY) Sync delay (us) - Default: 1_500_000 microseconds. (Assuming PTX transmission period is 1s)
-//!    - The delay between hopping to the sync channel, if no packet is received in the current
-//!      channel. Must be greater than the PTX transmission period.
+//! - (PRX ONLY) Pre listen window (us) - Default: 200 microseconds.
+//!     - The time the PRX radio will listen before the expected time to receive a packet. Minimize
+//!       this value to reduce the time the radio is on, and maximize power saving. A too small
+//!       value may cause unstable communication.
+//! 
+//! - (PRX ONLY) Sync timeout (us) - Default: 1000 microseconds.
+//!     - The time to wait after the expected packet reception time before hopping to the sync
+//!       channel.
 //! 
 //! # Supported devices and crate features
 //!
@@ -120,13 +128,14 @@ const RX_WAIT_FOR_ACK_TIMEOUT_US_2MBPS: u16 = 120;
 const RETRANSMIT_DELAY_US_OFFSET: u16 = 62;
 const RETRANSMIT_DELAY: u16 = 500;
 const MAXIMUM_TRANSMIT_ATTEMPTS: u8 = 3;
+const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
+const ENABLED_PIPES: u8 = 0xFF;
+
 const TRANSMIT_INTERVAL: u32 = 1_000_000;
 const PRE_LISTEN_WINDOW_US: u32 = 500;
 const LISTEN_WINDOW: u32 = (MAXIMUM_TRANSMIT_ATTEMPTS as u32 * RETRANSMIT_DELAY as u32) 
     + 165 + (5 * MAXIMUM_PAYLOAD_SIZE as u32);
 const SYNC_TIMEOUT_US: u32 = 500;
-const ENABLED_PIPES: u8 = 0xFF;
-const MAXIMUM_PAYLOAD_SIZE: u8 = 252;
 const SEED: u64 = 0x12345678;
 const RF_CHANNEL_MAP: &[u8] = &[
     5, 10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60, 65, 70, 75, 80
@@ -192,11 +201,11 @@ pub struct Config {
     maximum_transmit_attempts: u8,
     /// Number of microseconds between the start of two consecutive PTX transmissions
     transmit_interval: u32,
-    /// Number of microseconds PRX will listen before the expected time to receive a packet
+    /// (PRX ONLY) Number of microseconds PRX will listen before the expected time to receive a packet
     pre_listen_window: u32,
-    /// Number of microseconds to wait after the expected packet reception time before hopping to the sync channel
+    /// (PRX ONLY) Number of microseconds to wait after the expected packet reception time before hopping to the sync channel
     sync_timeout: u32,
-    /// A bit mask representing the pipes that the radio must listen while receiving, the LSb is
+    /// (PRX ONLY) A bit mask representing the pipes that the radio must listen while receiving, the LSb is
     /// pipe zero
     enabled_pipes: u8,
     /// Tx Power
@@ -208,6 +217,9 @@ pub struct Config {
     maximum_payload_size: u8,
     /// Seed to be used in the generation of next hop channel
     seed: u64,
+    /// (PRX ONLY) Power saving mode, if enabled, the PTX radio will be powered off when not in use
+    /// and powered on when at the pre-listen window prior to the expected packet reception time
+    power_saving: bool,
 }
 
 impl Default for Config {
@@ -217,18 +229,19 @@ impl Default for Config {
             retransmit_delay: RETRANSMIT_DELAY,
             maximum_transmit_attempts: MAXIMUM_TRANSMIT_ATTEMPTS,
             transmit_interval: TRANSMIT_INTERVAL,
-            pre_listen_window: 0,
+            pre_listen_window: PRE_LISTEN_WINDOW_US,
             sync_timeout: SYNC_TIMEOUT_US,
             enabled_pipes: ENABLED_PIPES,
             tx_power: TxPower::_0D_BM,
             maximum_payload_size: MAXIMUM_PAYLOAD_SIZE,
             seed: SEED,
+            power_saving: false,
         }
     }
 }
 
 impl Config {
-    pub fn compute_listen_window(&self) -> u32 {
+    pub fn compute_retransmit_window(&self) -> u32 {
         (self.maximum_transmit_attempts as u32 * self.retransmit_delay as u32) + 565 + (5 * self.maximum_payload_size as u32)
     }
 
@@ -236,7 +249,7 @@ impl Config {
         self.transmit_interval + self.sync_timeout
     }
 
-    pub fn compute_hop_delay(&self) -> u32 {
+    pub fn compute_hop_timeout(&self) -> u32 {
         self.transmit_interval - self.pre_listen_window - RAMP_UP_TIME as u32
     }
 }
@@ -255,7 +268,6 @@ impl Config {
 ///     .wait_for_ack_timeout(50)
 ///     .retransmit_delay(240)
 ///     .maximum_transmit_attempts(4)
-///     .hop_delay(2500)
 ///     .enabled_pipes(0x01)
 ///     .seed(0x12345678)
 ///     .check();
@@ -350,6 +362,12 @@ impl ConfigBuilder {
         self
     }
 
+    /// Sets the power saving mode
+    pub fn power_saving(mut self, power_saving: bool) -> Self {
+        self.0.power_saving = power_saving;
+        self
+    }
+
     pub fn check(self) -> Result<Config, Error> {
         let bad_ack_timeout = self.0.wait_for_ack_timeout < 44;
         let bad_retransmit_delay = self.0.retransmit_delay
@@ -357,7 +375,10 @@ impl ConfigBuilder {
             || self.0.retransmit_delay <= RAMP_UP_TIME;
         let bad_size = self.0.maximum_payload_size > 252;
 
-        if bad_ack_timeout || bad_retransmit_delay || bad_size {
+        let bad_hop_delay = self.0.compute_retransmit_window()
+            >= self.0.compute_hop_timeout();
+
+        if bad_ack_timeout || bad_retransmit_delay || bad_size || bad_hop_delay {
             Err(Error::InvalidParameters)
         } else {
             Ok(self.0)

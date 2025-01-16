@@ -249,6 +249,8 @@ where
     /// Puts the driver in the PRX mode in a idle state, the user must call
     /// [start_receiving](struct.EsbIrq.html#method.start_receiving) to enable the radio for receiving
     pub fn into_prx(self) -> EsbIrq<OutgoingLen, IncomingLen, Timer, StatePRX> {
+        
+        self.sync_flag.store(true, Ordering::Release);
         EsbIrq {
             prod_to_app: self.prod_to_app,
             cons_from_app: self.cons_from_app,
@@ -451,9 +453,20 @@ where
                     if self.hop_or_listen_flag.load(Ordering::Acquire) {
                         self.hop_or_listen_flag.store(false, Ordering::Release);
 
-                        self.timer.set_interrupt_hop_or_listen(self.config.compute_hop_delay());
+                        // We are in the synchronization phase, hop directly to the next channel.
+                        // This ensures that the receiver is in a state to receive the first packet
+                        // from PTX, aligning to the transmit interval.
+                        if self.sync_flag.load(Ordering::Acquire) || !self.config.power_saving{
+                            self.sync_flag.store(false, Ordering::Release);
 
-                        // Turn off the radio until the next pre-listen window
+                            self.radio.prepare_for_hop();
+                            self.state = StatePRX::HopChannel;
+                            return Ok((initial_state, self.state, self.radio.current_rf_channel()));
+                        }
+
+                        // Not in the synchronization phase, disable the radio and wait for the next
+                        // pre-listen window.
+                        self.timer.set_interrupt_hop_or_listen(self.config.compute_hop_timeout());
                         self.radio.stop(false);
                         self.state = StatePRX::HopChannel;
                         return Ok((initial_state, self.state, self.radio.current_rf_channel()));
@@ -486,7 +499,7 @@ where
                     RxPayloadState::Ack => {
                         self.timer.set_interrupt_sync(self.config.compute_sync_timeout());
                         // Listen window to listen for PTX retransmissions, if any
-                        self.timer.set_interrupt_hop_or_listen(self.config.compute_listen_window());
+                        self.timer.set_interrupt_hop_or_listen(self.config.compute_retransmit_window());
 
                         self.state = StatePRX::TransmittingAck;
                     }
@@ -528,17 +541,17 @@ where
             StatePRX::HopChannel => {
                 // When we arrive here, the receiver has been put in the 
                 // disabled state, we can change the channel
-                debug_assert!(timer, "HopChannel de: {}, te: {}", disabled, timer);
+                debug_assert!(timer || disabled, "HopChannel de: {}, te: {}", disabled, timer);
                 if self.hop_or_listen_flag.load(Ordering::Acquire) {
                     self.hop_or_listen_flag.store(false, Ordering::Release);
-
-                    if self.hop_channel().is_err(){
-                        return Err(Error::RadioBusy);
-                    }
-    
-                    self.radio.complete_rx_hop();
-                    self.state = StatePRX::Receiver;
                 }
+
+                if self.hop_channel().is_err(){
+                    return Err(Error::RadioBusy);
+                }
+
+                self.radio.complete_rx_hop();
+                self.state = StatePRX::Receiver;
             }
 
             StatePRX::HopSyncChannel => {
@@ -549,6 +562,7 @@ where
                     return Err(Error::RadioBusy);
                 }
 
+                self.sync_flag.store(true, Ordering::Release);
                 self.radio.complete_rx_hop();
                 self.state = StatePRX::Receiver;
             }
