@@ -2,10 +2,10 @@
 
 This is an **extension** of the **unofficial** implementation of Nordic's Enhanced ShockBurst communication protocol, adding support for **Frequency Hopping Spread Spectrum (FHSS)**.
 
-[Documentation](https://docs.rs/esb)
+[ESB documentation](https://docs.rs/esb)
 
 Usage examples for ESB and found at the [esb demos repository](https://github.com/thalesfragoso/esb-demos).
-Usage examples for FHSS can be found a the [fhss demos repository](https://vesuvio-git.neteq.ltu.se/simlar-0/esb)
+Usage examples for FHSS can be found a the [fhss demos repository](https://vesuvio-git.neteq.ltu.se/simlar-0/esb-fhss)
 
 Enhanced ShockBurst is a trademark of Nordic Semiconductor ASA.
 
