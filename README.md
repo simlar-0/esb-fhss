@@ -16,7 +16,24 @@ Enhanced ShockBurst is a trademark of Nordic Semiconductor ASA.
 - **PRX and PTX Roles**:
   - **PRX**: Uses timers for hop timing and sync recovery.
   - **PTX**: Dynamically adjusts channels based on acknowledgment status.
-- **Power saving**: Optional feature which turns of the PRX radio until a pre-listen window prior to the expected transmission interval.
+- **Power saving**: Optional feature which turns off the PRX radio until a pre-listen window prior to the expected transmission interval.
+- **Xor Shift PRNG**: Generates the hopping pattern using a lightweight, fast pseudo-random number generator.
+- **High Frequency Timers**: Uses the timers already used by the ESB protocol for precise and synchronized hopping intervals.
+
+## Usage
+
+The FHSS extension is designed to provide an identical user experience to the existing ESB implementation while introducing additional flexibility through user-defined settings:
+
+### Common Settings, needs to be agreed upon between PTX and PRX
+- **Transmission Interval**: The interval between transmissions.
+- **Retransmit Delay**: The delay between retransmission attempts.
+- **Maximal Transmission Attempts**: The maximum number of retransmission attempts before transitioning to the sync channel.
+- **Seed for PRNG**: The seed for the pseudo-random number generator used to derive the hopping pattern.
+
+### PRX-Only Settings
+- **Power Saving**: Option to turn off the PRX radio between transmission intervals to save power.
+- **Pre-Listen Window**: The time window before the expected transmission interval during which PRX wakes up to listen for incoming packets.
+- **Sync Timeout**: The timeout duration after which PRX hops back to the sync channel if no packets are received.
 
 ## Protocol
 ![Protocol Workflow](protocol.png)
